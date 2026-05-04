@@ -6,6 +6,7 @@
     <title>Doctor Fish 출석 시스템</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Pretendard:wght@400;600;700&family=Fredoka:wght@600;700&display=swap" rel="stylesheet">
+    <!-- PDF 생성을 위한 라이브러리들 -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <style>
@@ -41,6 +42,7 @@
         </button>
     </header>
 
+    <!-- [사용자] 출석 체크 화면 -->
     <main id="userView" class="flex-grow flex items-center justify-center p-6 relative">
         <div class="bg-white w-full max-w-sm rounded-[2.5rem] p-8 shadow-2xl shadow-slate-200 border border-slate-100 fade-in">
             <div class="text-center mb-6">
@@ -94,6 +96,7 @@
         </div>
     </main>
 
+    <!-- [사용자] 출석 조회 화면 -->
     <main id="lookupView" class="hidden flex-grow flex items-center justify-center p-6 relative">
         <div class="bg-white w-full max-w-sm rounded-[2.5rem] p-8 shadow-2xl shadow-slate-200 border border-slate-100 fade-in">
             <div class="text-center mb-6">
@@ -138,6 +141,7 @@
         </div>
     </main>
 
+    <!-- [관리자] 대시보드 화면 -->
     <main id="adminView" class="hidden flex-grow p-4 md:p-8 relative">
         <div class="max-w-6xl mx-auto bg-white rounded-[2rem] shadow-2xl h-[75vh] flex flex-col overflow-hidden border">
             <div class="p-6 border-b flex flex-col md:flex-row justify-between items-start md:items-center bg-slate-50/50 gap-4">
@@ -165,6 +169,7 @@
         </div>
     </main>
 
+    <!-- 관리자 인증 모달 -->
     <div id="pwdModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] hidden flex items-center justify-center p-6">
         <div class="bg-white p-8 rounded-[2rem] w-full max-w-xs shadow-2xl">
             <h3 class="font-bold mb-4 text-center text-slate-800 text-xl">관리자 인증</h3>
@@ -260,41 +265,38 @@
             const name = document.getElementById('lookupName').value.trim();
             const id = document.getElementById('lookupId').value.trim();
             if(!name || id.length !== 9) return alert("이름과 학번 9자리를 정확히 입력해 주세요.");
-
             const resArea = document.getElementById('lookupResult');
             const rankEl = document.getElementById('userRank');
             const countEl = document.getElementById('totalCount');
             const listEl = document.getElementById('dateList');
-            
             try {
                 const memberKey = `${name}_${id}`;
                 const attSnap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'attendance'));
                 const allAttendance = attSnap.docs.map(d => d.data());
-
-                // 모든 멤버의 출석 횟수 집계
                 const countsMap = {};
-                allAttendance.forEach(a => {
-                    countsMap[a.mid] = (countsMap[a.mid] || 0) + 1;
-                });
-
-                // 내 기록 추출
+                allAttendance.forEach(a => countsMap[a.mid] = (countsMap[a.mid] || 0) + 1);
                 const myCount = countsMap[memberKey] || 0;
                 const myDates = allAttendance.filter(a => a.mid === memberKey).map(a => a.date).sort().reverse();
-
-                // 순위 계산 (동일 횟수는 공동 순위 처리)
-                const uniqueCounts = [...new Set(Object.values(countsMap))].sort((a, b) => b - a);
                 const sortedAllCounts = Object.values(countsMap).sort((a, b) => b - a);
-                
-                // standard competition ranking (1, 2, 2, 4)
                 let myRank = myCount > 0 ? sortedAllCounts.indexOf(myCount) + 1 : "-";
-
                 resArea.classList.remove('hidden');
                 rankEl.innerText = myCount > 0 ? `${myRank}등` : "- 등";
                 countEl.innerText = `${myCount}회`;
                 listEl.innerHTML = myDates.length > 0 
                     ? myDates.map(date => `<div class="bg-blue-50 p-2 rounded-lg border border-blue-100 flex justify-between"><span>${date}</span> <span class="text-blue-400 font-bold">Checked</span></div>`).join('')
                     : `<p class="text-center text-slate-300 py-4">출석 기록이 없습니다.</p>`;
-            } catch (e) { console.error(e); alert("조회 중 오류가 발생했습니다."); }
+            } catch (e) { alert("조회 중 오류가 발생했습니다."); }
+        };
+
+        // 특정 인원의 특정 날짜 출석 기록 삭제 (불출석 처리)
+        window.cancelAttendanceRecord = async (mid, date, name) => {
+            if (!confirm(`'${name}' 님의 ${date} 출석 기록을 삭제(불출석 처리)하시겠습니까?`)) return;
+            try {
+                const recordId = `${mid}_${date}`;
+                await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'attendance', recordId));
+            } catch (e) {
+                alert("삭제 중 오류가 발생했습니다.");
+            }
         };
 
         window.downloadPDF = async () => {
@@ -393,7 +395,9 @@
                         ${m.name} <span class="text-[9px] text-slate-400 font-normal">(${m.id} | ${gradeStr})</span></td>`;
                     dates.forEach(d => {
                         const ok = as.some(a => a.mid === m.mid && a.date === d);
-                        s += `<td class="p-4 border-l border-slate-100"><div class="w-2.5 h-2.5 mx-auto rounded-full ${ok?'bg-blue-600 shadow-sm':'bg-slate-200'}"></div></td>`;
+                        // 출석한 날(ok 가 true인 경우) 클릭 이벤트 추가
+                        const clickAttr = ok ? `onclick="window.cancelAttendanceRecord('${m.mid}', '${d}', '${m.name}')"` : "";
+                        s += `<td class="p-4 border-l border-slate-100"><div ${clickAttr} class="w-2.5 h-2.5 mx-auto rounded-full ${ok?'bg-blue-600 shadow-sm cursor-pointer':'bg-slate-200'}"></div></td>`;
                     });
                     s += `</tr>`;
                 });
